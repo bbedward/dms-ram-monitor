@@ -17,6 +17,8 @@ PluginComponent {
     property int topCount: pluginData.topCount || 30
     property var rows: []
     property bool popoutOpen: false
+    // Killing any of these ends or breaks the session, so their rows get no kill button.
+    readonly property var sessionCritical: ["driftwm", "Hyprland", "niri", "sway", "river", "labwc", "wayfire", "kwin_wayland", "kwin_x11", "gnome-shell", "plasmashell", "Xwayland", "xwayland-satell", "Xorg", "qs", "quickshell", "dms", "pipewire", "wireplumber", "dbus-daemon", "dbus-broker", "systemd"]
 
     // Bar-aware sizing: the DankBar carries its own font scale and thickness,
     // and a pill that ignores them stays put while everything else resizes.
@@ -24,7 +26,7 @@ PluginComponent {
 
     function usageColor(percent) {
         if (percent > 90) return Theme.error
-        if (percent > 75) return "#ffa500"
+        if (percent > 75) return Theme.warning
         return Theme.primary
     }
 
@@ -41,51 +43,47 @@ PluginComponent {
         return Math.round(kb / 1024) + " MB"
     }
 
+    // Read the files directly: a shell fork every second costs more than the reading.
+    FileView { id: meminfo; path: "/proc/meminfo"; blockLoading: true }
+    FileView { id: zramStat; path: "/sys/block/zram0/mm_stat"; blockLoading: true; printErrors: false }
+
     Timer {
         interval: 1000
         running: true
         repeat: true
         triggeredOnStart: true
-        onTriggered: memProcess.running = true
+        onTriggered: root.readMemory()
     }
 
-    Process {
-        id: memProcess
-        command: ["sh", "-c", "cat /proc/meminfo; echo ZRAM $(awk '{s+=$3} END{print s+0}' /sys/block/zram*/mm_stat 2>/dev/null)"]
-        running: false
-
-        stdout: StdioCollector {
-            onStreamFinished: {
-                const grab = name => {
-                    const m = text.match(new RegExp(name + ":\\s+(\\d+)"))
-                    return m ? parseFloat(m[1]) : 0.0
-                }
-                const total = grab("MemTotal")
-                const avail = grab("MemAvailable")
-                if (total <= 0) return
-                // zram holds swapped-out pages in RAM; the pill reads as RAM
-                // usage only, so its share is excluded (still a popout row).
-                const zm = text.match(/^ZRAM (\d+)$/m)
-                const zramKb = zm ? parseFloat(zm[1]) / 1024 : 0
-                const zswapKb = grab("Zswap")
-                root.memTotal = total
-                root.memUsed = Math.max(0, total - avail - zramKb - zswapKb)
-                root.memPercent = (root.memUsed / total) * 100
-            }
+    function readMemory() {
+        meminfo.reload()
+        zramStat.reload()
+        const text = meminfo.text()
+        const grab = name => {
+            const m = text.match(new RegExp(name + ":\\s+(\\d+)"))
+            return m ? parseFloat(m[1]) : 0.0
         }
+        const total = grab("MemTotal")
+        const avail = grab("MemAvailable")
+        if (total <= 0) return
+        // zram holds swapped-out pages in RAM; the pill reads as RAM
+        // usage only, so its share is excluded (still a popout row).
+        const zramFields = zramStat.text().trim().split(/\s+/)
+        const zramKb = zramFields.length > 2 ? parseFloat(zramFields[2]) / 1024 : 0
+        const zswapKb = grab("Zswap")
+        root.memTotal = total
+        root.memUsed = Math.max(0, total - avail - zramKb - zswapKb)
+        root.memPercent = (root.memUsed / total) * 100
     }
 
-    // Warm the list in the background: the collectors take up to a second, and
-    // starting them on click leaves the popout empty until they finish.
+    // Process scans only while someone is looking; the last list stays shown until the first refresh.
     Timer {
-        interval: root.popoutOpen ? 2000 : 20000
-        running: true
+        interval: 2000
+        running: root.popoutOpen
         repeat: true
         triggeredOnStart: true
         onTriggered: rowsProcess.running = true
     }
-
-    onPopoutOpenChanged: if (popoutOpen) rowsProcess.running = true
 
     Process {
         id: rowsProcess
@@ -105,7 +103,7 @@ PluginComponent {
                         pid: f[2],
                         name: f[3],
                         detail: f[4] || "",
-                        killable: f[0] === "P",
+                        killable: f[0] === "P" && root.sessionCritical.indexOf(f[3]) === -1,
                         free: f[0] === "F"
                     })
                 }

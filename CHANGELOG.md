@@ -1,5 +1,10 @@
 # Changelog
 
+### 1.6.1: 2026-10-10
+
+* Fix polling, theme colour and description from review [#621](https://github.com/AvengeMedia/dms-plugin-registry/issues/621)
+* Hide kill button on session processes
+
 ### 1.6.0: 2026-07-26
 
 * Warm the popout list in the background so it paints instantly instead of filling in up to a second after opening
